@@ -8,6 +8,7 @@
     "dev:server": "npm --workspace=server run dev",
     "dev:client": "npm --workspace=client run dev",
     "build": "npm --workspace=shared run build && npm --workspace=server run build && npm --workspace=client run build",
+    "build:server": "npm --workspace=shared run build && npm --workspace=server run build",
     "start": "npm --workspace=server run start",
     "test:multiplayer": "node server/tests/multiplayer.test.mjs",
     "test:stress": "node server/tests/stress-and-recovery.test.mjs"

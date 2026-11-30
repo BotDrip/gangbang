@@ -33,8 +33,9 @@ You can deploy directly via `render.yaml` (Blueprint) or manually create a **Web
 - **Runtime / Node Version**: Node `22` (`NODE_VERSION=22`)
 - **Build Command**:
   ```bash
-  npm ci && npm --workspace=shared run build && npm --workspace=server run build
+  npm ci --include=dev && npm --workspace=shared run build && npm --workspace=server run build
   ```
+  > Keep `--include=dev` (or run `npm install --include=dev && npm run build`) if `NODE_ENV=production` is set in Render's Environment Variables, so TypeScript and `@types/*` (`@types/express`, `@types/pg`, `@types/node`, `@types/cors`) are always installed for compilation.
 - **Start Command**:
   ```bash
   node server/dist/index.js
@@ -64,7 +65,7 @@ Once deployed, note your public Render URL (e.g. `https://gang-bang-server.onren
    - **Root directory**: `/`
    - **Build command**:
      ```bash
-     npm ci && npm --workspace=shared run build && npm --workspace=client run build
+     npm ci --include=dev && npm --workspace=shared run build && npm --workspace=client run build
      ```
    - **Build output directory**: `client/dist`
 3. Add **Frontend Environment Variables** (public only — **NEVER** put `DATABASE_URL` or `JWT_SECRET` here!):

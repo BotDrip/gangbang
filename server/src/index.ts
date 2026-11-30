@@ -3,10 +3,21 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
-import { Server } from 'socket.io';
-import { MAPS, OPERATOR_MAP, SKIN_MAP, WEAPONS } from '@gang-bang/shared';
+import { Server, type Socket } from 'socket.io';
+import {
+  MAPS,
+  OPERATOR_MAP,
+  SKIN_MAP,
+  WEAPONS,
+  type MatchSettings,
+  type PlayerInputPacket,
+  type RoomInfo,
+  type Team,
+  type Vec3,
+  type WeaponSlot,
+} from '@gang-bang/shared';
 import {
   AuthedRequest,
   hashPassword,
@@ -83,8 +94,11 @@ const io = new Server(httpServer, {
 const roomManager = new RoomManager(io);
 let shuttingDown = false;
 
+type ActionAck = (res: { ok: boolean; error?: string }) => void;
+type RoomAck = (res: { ok: boolean; roomCode?: string; error?: string; room?: RoomInfo | null }) => void;
+
 // --- HEALTH & METRICS ---
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', (_req: Request, res: Response) => {
   const mem = process.memoryUsage();
   const cpu = process.cpuUsage();
   const metrics = roomManager.getMetrics();
@@ -104,7 +118,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 // --- AUTH ---
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', async (req: Request, res: Response) => {
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || typeof password !== 'string') {
     res.status(400).json({ error: 'Username and password required' });
@@ -132,7 +146,7 @@ app.post('/api/auth/register', async (req, res) => {
   res.json({ token, profile, inventory, selectedOperator });
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', async (req: Request, res: Response) => {
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || typeof password !== 'string') {
     res.status(400).json({ error: 'Username and password required' });
@@ -150,7 +164,7 @@ app.post('/api/auth/login', async (req, res) => {
   res.json({ token, profile, inventory, selectedOperator });
 });
 
-app.post('/api/auth/guest', async (req, res) => {
+app.post('/api/auth/guest', async (req: Request, res: Response) => {
   const rawName = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
   const suffix = Math.floor(1000 + Math.random() * 9000);
   const base = rawName.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 12) || 'Agent';
@@ -167,7 +181,7 @@ app.post('/api/auth/guest', async (req, res) => {
 });
 
 // --- PROFILE & PROGRESSION ---
-app.get('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
+app.get('/api/profile', requireAuth, async (req: AuthedRequest, res: Response) => {
   const [profile, inventory, selectedOperator] = await Promise.all([
     getUserProfile(req.userId!),
     getUserInventory(req.userId!),
@@ -176,9 +190,9 @@ app.get('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
   res.json({ profile, inventory, selectedOperator });
 });
 
-app.post('/api/profile/operator', requireAuth, async (req: AuthedRequest, res) => {
-  const { operatorId } = req.body || {};
-  if (!OPERATOR_MAP[operatorId]) {
+app.post('/api/profile/operator', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const { operatorId } = (req.body || {}) as { operatorId?: unknown };
+  if (typeof operatorId !== 'string' || !OPERATOR_MAP[operatorId]) {
     res.status(400).json({ error: 'Unknown operator' });
     return;
   }
@@ -186,15 +200,15 @@ app.post('/api/profile/operator', requireAuth, async (req: AuthedRequest, res) =
   res.json({ ok: true, selectedOperator: operatorId });
 });
 
-app.get('/api/matches', requireAuth, async (req: AuthedRequest, res) => {
+app.get('/api/matches', requireAuth, async (req: AuthedRequest, res: Response) => {
   const history = await getMatchHistory(req.userId!);
   res.json({ matches: history });
 });
 
 // --- INVENTORY & STORE ---
-app.post('/api/store/buy', requireAuth, async (req: AuthedRequest, res) => {
-  const { skinId } = req.body || {};
-  const skin = SKIN_MAP[skinId];
+app.post('/api/store/buy', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const { skinId } = (req.body || {}) as { skinId?: unknown };
+  const skin = typeof skinId === 'string' ? SKIN_MAP[skinId] : undefined;
   if (!skin) {
     res.status(400).json({ error: 'Skin not found' });
     return;
@@ -211,14 +225,15 @@ app.post('/api/store/buy', requireAuth, async (req: AuthedRequest, res) => {
   });
 });
 
-app.post('/api/inventory/equip', requireAuth, async (req: AuthedRequest, res) => {
-  const { weaponId, skinId } = req.body || {};
-  if (!WEAPONS[weaponId]) {
+app.post('/api/inventory/equip', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const { weaponId, skinId } = (req.body || {}) as { weaponId?: unknown; skinId?: unknown };
+  if (typeof weaponId !== 'string' || !WEAPONS[weaponId]) {
     res.status(400).json({ error: 'Weapon not found' });
     return;
   }
+  let normalizedSkinId: string | null = null;
   if (skinId !== null) {
-    const skin = SKIN_MAP[skinId];
+    const skin = typeof skinId === 'string' ? SKIN_MAP[skinId] : undefined;
     if (!skin) {
       res.status(400).json({ error: 'Skin not found' });
       return;
@@ -227,8 +242,9 @@ app.post('/api/inventory/equip', requireAuth, async (req: AuthedRequest, res) =>
       res.status(400).json({ error: 'Skin is not compatible with this weapon' });
       return;
     }
+    normalizedSkinId = skin.id;
   }
-  const result = await equipSkin(req.userId!, weaponId, skinId);
+  const result = await equipSkin(req.userId!, weaponId, normalizedSkinId);
   if (!result.ok) {
     res.status(400).json({ error: result.error });
     return;
@@ -237,13 +253,13 @@ app.post('/api/inventory/equip', requireAuth, async (req: AuthedRequest, res) =>
 });
 
 // --- FRIENDS & SOCIAL ---
-app.get('/api/friends', requireAuth, async (req: AuthedRequest, res) => {
+app.get('/api/friends', requireAuth, async (req: AuthedRequest, res: Response) => {
   const data = await getFriendsAndRequests(req.userId!, (uid) => roomManager.getPresence(uid));
   res.json(data);
 });
 
-app.post('/api/friends/request', requireAuth, async (req: AuthedRequest, res) => {
-  const { username } = req.body || {};
+app.post('/api/friends/request', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const { username } = (req.body || {}) as { username?: unknown };
   if (typeof username !== 'string') {
     res.status(400).json({ error: 'Username required' });
     return;
@@ -256,8 +272,12 @@ app.post('/api/friends/request', requireAuth, async (req: AuthedRequest, res) =>
   res.json({ ok: true });
 });
 
-app.post('/api/friends/accept', requireAuth, async (req: AuthedRequest, res) => {
-  const { requestId } = req.body || {};
+app.post('/api/friends/accept', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const { requestId } = (req.body || {}) as { requestId?: unknown };
+  if (typeof requestId !== 'string') {
+    res.status(400).json({ error: 'Request ID required' });
+    return;
+  }
   const result = await acceptFriendRequest(req.userId!, requestId);
   if (!result.ok) {
     res.status(400).json({ error: result.error });
@@ -266,14 +286,18 @@ app.post('/api/friends/accept', requireAuth, async (req: AuthedRequest, res) => 
   res.json({ ok: true });
 });
 
-app.post('/api/friends/decline', requireAuth, async (req: AuthedRequest, res) => {
-  const { requestId } = req.body || {};
+app.post('/api/friends/decline', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const { requestId } = (req.body || {}) as { requestId?: unknown };
+  if (typeof requestId !== 'string') {
+    res.status(400).json({ error: 'Request ID required' });
+    return;
+  }
   await declineFriendRequest(req.userId!, requestId);
   res.json({ ok: true });
 });
 
-app.post('/api/report', requireAuth, async (req: AuthedRequest, res) => {
-  const { targetId, reason } = req.body || {};
+app.post('/api/report', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const { targetId, reason } = (req.body || {}) as { targetId?: unknown; reason?: unknown };
   if (typeof targetId !== 'string' || typeof reason !== 'string') {
     res.status(400).json({ error: 'Target and reason required' });
     return;
@@ -282,7 +306,7 @@ app.post('/api/report', requireAuth, async (req: AuthedRequest, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/rooms/:code', requireAuth, (req, res) => {
+app.get('/api/rooms/:code', requireAuth, (req: AuthedRequest, res: Response) => {
   const code = String(req.params.code || '').toUpperCase();
   const room = roomManager.rooms.get(code);
   if (!room) {
@@ -296,14 +320,14 @@ app.get('/api/rooms/:code', requireAuth, (req, res) => {
 const clientDist = path.resolve(__dirname, '../../client/dist');
 if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist));
-  app.get('*', (req, res, next) => {
+  app.get('*', (req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) return next();
     res.sendFile(path.join(clientDist, 'index.html'));
   });
 }
 
 // --- SOCKET.IO AUTHENTICATED MULTIPLAYER ---
-io.use(async (socket, next) => {
+io.use(async (socket: Socket, next: (err?: Error) => void) => {
   try {
     const token = socket.handshake.auth?.token as string | undefined;
     const payload = token ? verifyToken(token) : null;
@@ -319,12 +343,12 @@ io.use(async (socket, next) => {
     socket.data.userId = profile.id;
     socket.data.username = profile.username;
     next();
-  } catch (err: any) {
-    next(err);
+  } catch (err: unknown) {
+    next(err instanceof Error ? err : new Error(String(err)));
   }
 });
 
-io.on('connection', (socket) => {
+io.on('connection', (socket: Socket) => {
   const userId = socket.data.userId as string;
   roomManager.registerSocket(userId, socket);
 
@@ -339,19 +363,19 @@ io.on('connection', (socket) => {
     if (typeof cb === 'function') cb(Date.now());
   });
 
-  socket.on('create_room', async (settings: any, cb?: (res: any) => void) => {
+  socket.on('create_room', async (settings: Partial<MatchSettings>, cb?: RoomAck) => {
     const res = await roomManager.createRoom(socket, userId, settings || {});
     const room = res.ok && res.roomCode ? roomManager.rooms.get(res.roomCode)?.getRoomInfo() : null;
     if (cb) cb({ ...res, room });
   });
 
-  socket.on('join_room', async (payload: { roomCode: string }, cb?: (res: any) => void) => {
+  socket.on('join_room', async (payload: { roomCode: string }, cb?: RoomAck) => {
     const res = await roomManager.joinRoom(socket, userId, payload?.roomCode || '');
     const room = res.ok && res.roomCode ? roomManager.rooms.get(res.roomCode)?.getRoomInfo() : null;
     if (cb) cb({ ...res, room });
   });
 
-  socket.on('queue_match', async (payload: { mode: 'competitive' | 'unrated' }, cb?: (res: any) => void) => {
+  socket.on('queue_match', async (payload: { mode: 'competitive' | 'unrated' }, cb?: RoomAck) => {
     const mode = payload?.mode === 'competitive' ? 'competitive' : 'unrated';
     const res = await roomManager.findOrCreatePublicMatch(socket, userId, mode);
     const room = res.ok && res.roomCode ? roomManager.rooms.get(res.roomCode)?.getRoomInfo() : null;
@@ -362,7 +386,7 @@ io.on('connection', (socket) => {
     roomManager.leaveCurrentRoom(userId);
   });
 
-  socket.on('switch_team', (payload: { team: 'attackers' | 'defenders' }, cb?: (res: any) => void) => {
+  socket.on('switch_team', (payload: { team: Team }, cb?: ActionAck) => {
     const room = roomManager.getRoomForUser(userId);
     if (!room) return cb?.({ ok: false, error: 'Not in room' });
     const res = room.switchTeam(userId, payload.team);
@@ -380,7 +404,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('update_room_settings', (patch: any, cb?: (res: any) => void) => {
+  socket.on('update_room_settings', (patch: Partial<MatchSettings>, cb?: ActionAck) => {
     const room = roomManager.getRoomForUser(userId);
     if (!room) return cb?.({ ok: false, error: 'Not in room' });
     cb?.(room.updateSettings(userId, patch));
@@ -392,7 +416,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('kick_player', (payload: { targetUserId: string }, cb?: (res: any) => void) => {
+  socket.on('kick_player', (payload: { targetUserId: string }, cb?: ActionAck) => {
     const room = roomManager.getRoomForUser(userId);
     if (!room) return cb?.({ ok: false, error: 'Not in room' });
     const res = room.kickPlayer(userId, payload.targetUserId);
@@ -400,28 +424,28 @@ io.on('connection', (socket) => {
     cb?.(res);
   });
 
-  socket.on('transfer_host', (payload: { targetUserId: string }, cb?: (res: any) => void) => {
+  socket.on('transfer_host', (payload: { targetUserId: string }, cb?: ActionAck) => {
     const room = roomManager.getRoomForUser(userId);
     if (!room) return cb?.({ ok: false, error: 'Not in room' });
     cb?.(room.transferHost(userId, payload.targetUserId));
   });
 
-  socket.on('invite_friend', async (payload: { friendUserId: string }, cb?: (res: any) => void) => {
+  socket.on('invite_friend', async (payload: { friendUserId: string }, cb?: ActionAck) => {
     cb?.(await roomManager.sendLobbyInvite(userId, payload.friendUserId));
   });
 
-  socket.on('start_match', (cb?: (res: any) => void) => {
+  socket.on('start_match', (cb?: ActionAck) => {
     const room = roomManager.getRoomForUser(userId);
     if (!room) return cb?.({ ok: false, error: 'Not in room' });
     cb?.(room.startMatch(userId));
   });
 
   // --- IN-MATCH AUTHORITATIVE ACTIONS ---
-  socket.on('player_input', (inp) => {
+  socket.on('player_input', (inp: PlayerInputPacket) => {
     roomManager.getRoomForUser(userId)?.handlePlayerInput(userId, inp);
   });
 
-  socket.on('player_shoot', (payload) => {
+  socket.on('player_shoot', (payload: { yaw: number; pitch: number; ads: boolean; origin?: Vec3 }) => {
     roomManager.getRoomForUser(userId)?.handleShoot(userId, payload);
   });
 
@@ -429,7 +453,7 @@ io.on('connection', (socket) => {
     roomManager.getRoomForUser(userId)?.handleReload(userId);
   });
 
-  socket.on('switch_weapon', (payload: { slot: 'primary' | 'secondary' | 'melee' }) => {
+  socket.on('switch_weapon', (payload: { slot: WeaponSlot }) => {
     roomManager.getRoomForUser(userId)?.handleSwitchWeapon(userId, payload.slot);
   });
 
@@ -437,11 +461,14 @@ io.on('connection', (socket) => {
     roomManager.getRoomForUser(userId)?.handleDropWeapon(userId);
   });
 
-  socket.on('buy_item', (payload, cb?: (res: any) => void) => {
-    const room = roomManager.getRoomForUser(userId);
-    if (!room) return cb?.({ ok: false, error: 'Not in room' });
-    cb?.(room.handleBuy(userId, payload));
-  });
+  socket.on(
+    'buy_item',
+    (payload: { itemType: 'weapon' | 'armor' | 'ability'; itemId: string }, cb?: ActionAck) => {
+      const room = roomManager.getRoomForUser(userId);
+      if (!room) return cb?.({ ok: false, error: 'Not in room' });
+      cb?.(room.handleBuy(userId, payload));
+    }
+  );
 
   socket.on('player_interact', (payload: { active: boolean }) => {
     roomManager.getRoomForUser(userId)?.handleInteract(userId, Boolean(payload?.active));

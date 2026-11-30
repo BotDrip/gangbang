@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import { getUserProfile } from './db.js';
 
 const AUTH_SECRET = process.env.JWT_SECRET || 'gang-bang-tactical-fps-dev-secret-change-in-prod';
@@ -61,7 +61,11 @@ export interface AuthedRequest extends Request {
   username?: string;
 }
 
-export async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+export async function requireAuth(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   try {
     const header = req.headers.authorization;
     const token = header?.startsWith('Bearer ') ? header.slice(7) : '';

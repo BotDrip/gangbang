@@ -6,7 +6,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import cors from 'cors';
 import { Server } from 'socket.io';
-import { MAPS, OPERATOR_MAP, SKIN_MAP, WEAPONS } from '@gang-bang/shared';
+import { MAPS, OPERATOR_MAP, SKIN_MAP, WEAPONS, } from '@gang-bang/shared';
 import { hashPassword, requireAuth, signToken, verifyPassword, verifyToken, } from './auth.js';
 import { acceptFriendRequest, closeDb, createReport, createUserAccount, dbMode, declineFriendRequest, equipSkin, getFriendsAndRequests, getMatchHistory, getSelectedOperator, getUserByUsername, getUserInventory, getUserProfile, initDb, purchaseSkin, sendFriendRequest, setSelectedOperator, } from './db.js';
 import { RoomManager } from './roomManager.js';
@@ -136,8 +136,8 @@ app.get('/api/profile', requireAuth, async (req, res) => {
     res.json({ profile, inventory, selectedOperator });
 });
 app.post('/api/profile/operator', requireAuth, async (req, res) => {
-    const { operatorId } = req.body || {};
-    if (!OPERATOR_MAP[operatorId]) {
+    const { operatorId } = (req.body || {});
+    if (typeof operatorId !== 'string' || !OPERATOR_MAP[operatorId]) {
         res.status(400).json({ error: 'Unknown operator' });
         return;
     }
@@ -150,8 +150,8 @@ app.get('/api/matches', requireAuth, async (req, res) => {
 });
 // --- INVENTORY & STORE ---
 app.post('/api/store/buy', requireAuth, async (req, res) => {
-    const { skinId } = req.body || {};
-    const skin = SKIN_MAP[skinId];
+    const { skinId } = (req.body || {});
+    const skin = typeof skinId === 'string' ? SKIN_MAP[skinId] : undefined;
     if (!skin) {
         res.status(400).json({ error: 'Skin not found' });
         return;
@@ -168,13 +168,14 @@ app.post('/api/store/buy', requireAuth, async (req, res) => {
     });
 });
 app.post('/api/inventory/equip', requireAuth, async (req, res) => {
-    const { weaponId, skinId } = req.body || {};
-    if (!WEAPONS[weaponId]) {
+    const { weaponId, skinId } = (req.body || {});
+    if (typeof weaponId !== 'string' || !WEAPONS[weaponId]) {
         res.status(400).json({ error: 'Weapon not found' });
         return;
     }
+    let normalizedSkinId = null;
     if (skinId !== null) {
-        const skin = SKIN_MAP[skinId];
+        const skin = typeof skinId === 'string' ? SKIN_MAP[skinId] : undefined;
         if (!skin) {
             res.status(400).json({ error: 'Skin not found' });
             return;
@@ -183,8 +184,9 @@ app.post('/api/inventory/equip', requireAuth, async (req, res) => {
             res.status(400).json({ error: 'Skin is not compatible with this weapon' });
             return;
         }
+        normalizedSkinId = skin.id;
     }
-    const result = await equipSkin(req.userId, weaponId, skinId);
+    const result = await equipSkin(req.userId, weaponId, normalizedSkinId);
     if (!result.ok) {
         res.status(400).json({ error: result.error });
         return;
@@ -197,7 +199,7 @@ app.get('/api/friends', requireAuth, async (req, res) => {
     res.json(data);
 });
 app.post('/api/friends/request', requireAuth, async (req, res) => {
-    const { username } = req.body || {};
+    const { username } = (req.body || {});
     if (typeof username !== 'string') {
         res.status(400).json({ error: 'Username required' });
         return;
@@ -210,7 +212,11 @@ app.post('/api/friends/request', requireAuth, async (req, res) => {
     res.json({ ok: true });
 });
 app.post('/api/friends/accept', requireAuth, async (req, res) => {
-    const { requestId } = req.body || {};
+    const { requestId } = (req.body || {});
+    if (typeof requestId !== 'string') {
+        res.status(400).json({ error: 'Request ID required' });
+        return;
+    }
     const result = await acceptFriendRequest(req.userId, requestId);
     if (!result.ok) {
         res.status(400).json({ error: result.error });
@@ -219,12 +225,16 @@ app.post('/api/friends/accept', requireAuth, async (req, res) => {
     res.json({ ok: true });
 });
 app.post('/api/friends/decline', requireAuth, async (req, res) => {
-    const { requestId } = req.body || {};
+    const { requestId } = (req.body || {});
+    if (typeof requestId !== 'string') {
+        res.status(400).json({ error: 'Request ID required' });
+        return;
+    }
     await declineFriendRequest(req.userId, requestId);
     res.json({ ok: true });
 });
 app.post('/api/report', requireAuth, async (req, res) => {
-    const { targetId, reason } = req.body || {};
+    const { targetId, reason } = (req.body || {});
     if (typeof targetId !== 'string' || typeof reason !== 'string') {
         res.status(400).json({ error: 'Target and reason required' });
         return;
@@ -270,7 +280,7 @@ io.use(async (socket, next) => {
         next();
     }
     catch (err) {
-        next(err);
+        next(err instanceof Error ? err : new Error(String(err)));
     }
 });
 io.on('connection', (socket) => {
