@@ -1,0 +1,28 @@
+# Render Blueprint — Free Tier Web Service for GANG BANG Multiplayer Server
+# Note: Free services sleep after 15 minutes of inactivity and take ~20-50s to wake on cold start.
+
+services:
+  - type: web
+    name: gang-bang-server
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm --workspace=shared run build && npm --workspace=server run build
+    startCommand: node server/dist/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: 0.0.0.0
+      - key: PG_POOL_MAX
+        value: "8"
+      - key: DATABASE_SSL
+        value: "true"
+      - key: ALLOW_PAGES_PREVIEWS
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CLIENT_ORIGIN
+        sync: false
